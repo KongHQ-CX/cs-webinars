@@ -1,0 +1,37 @@
+# Local Keycloak for the Kong MCP weather demo.
+#
+# Joins the SAME Docker network as your Kong AI Gateway data plane so that Kong
+# can reach it at http://keycloak:8080. Set KONG_DOCKER_NETWORK in .env
+# (find it with: docker inspect <your-dp-container> --format '{{json .NetworkSettings.Networks}}').
+#
+# The realm (users, roles, clients) is imported automatically on first start.
+name: kong-mcp-keycloak
+
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0.7
+    container_name: keycloak
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      # No fixed hostname: the issuer follows how Keycloak is reached.
+      #   Docker / Mac as keycloak:8080     -> http://keycloak:8080/realms/kong-mcp   (runtime, works offline)
+      #   Cloudflare tunnel (X-Forwarded-*) -> https://keycloak.example.com/realms/kong-mcp (Konnect, Token Vault)
+      KC_HOSTNAME_STRICT: "false"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./keycloak/realm-kong-mcp.json:/opt/keycloak/data/import/realm-kong-mcp.json:ro
+    networks:
+      kong:
+        aliases:
+          - keycloak
+
+networks:
+  kong:
+    name: ${KONG_DOCKER_NETWORK:-kong-ai-mcp-demo-net}
+    external: true

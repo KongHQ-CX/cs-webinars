@@ -1,0 +1,111 @@
+{
+  "realm": "kong-mcp",
+  "displayName": "Kong MCP Weather Demo",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "accessTokenLifespan": 1800,
+  "ssoSessionIdleTimeout": 3600,
+  "roles": {
+    "realm": [
+      { "name": "mcp-admin", "description": "Full access to every weather tool" },
+      { "name": "mcp-developer", "description": "Forecast, hourly forecast and air quality" },
+      { "name": "mcp-viewer", "description": "Location search and current weather only" },
+      { "name": "mcp-suspended", "description": "Authenticated but denied every tool" }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "mcp-cli",
+      "name": "MCP CLI / demo script (password grant)",
+      "enabled": true,
+      "publicClient": true,
+      "protocol": "openid-connect",
+      "directAccessGrantsEnabled": true,
+      "standardFlowEnabled": true,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": true,
+      "redirectUris": ["http://localhost:*", "http://127.0.0.1:*"],
+      "webOrigins": ["+"],
+      "defaultClientScopes": ["web-origins", "acr", "profile", "roles", "basic", "email"]
+    },
+    {
+      "clientId": "weather-agent",
+      "name": "Weather agent (client credentials)",
+      "enabled": true,
+      "publicClient": false,
+      "protocol": "openid-connect",
+      "secret": "weather-agent-secret",
+      "clientAuthenticatorType": "client-secret",
+      "directAccessGrantsEnabled": false,
+      "standardFlowEnabled": false,
+      "serviceAccountsEnabled": true,
+      "fullScopeAllowed": true,
+      "defaultClientScopes": ["web-origins", "acr", "profile", "roles", "basic", "email"]
+    },
+    {
+      "clientId": "kong-mcp-gateway",
+      "name": "Kong AI Gateway (OIDC auth strategy)",
+      "enabled": true,
+      "publicClient": false,
+      "protocol": "openid-connect",
+      "secret": "kong-gateway-secret",
+      "clientAuthenticatorType": "client-secret",
+      "directAccessGrantsEnabled": false,
+      "standardFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": true,
+      "defaultClientScopes": ["web-origins", "acr", "profile", "roles", "basic", "email"]
+    }
+  ],
+  "users": [
+    {
+      "username": "alice",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Alice",
+      "lastName": "Admin",
+      "email": "alice@example.com",
+      "credentials": [{ "type": "password", "value": "alice123", "temporary": false }],
+      "realmRoles": ["mcp-admin"]
+    },
+    {
+      "username": "bob",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Bob",
+      "lastName": "Developer",
+      "email": "bob@example.com",
+      "credentials": [{ "type": "password", "value": "bob123", "temporary": false }],
+      "realmRoles": ["mcp-developer"]
+    },
+    {
+      "username": "carol",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Carol",
+      "lastName": "Viewer",
+      "email": "carol@example.com",
+      "credentials": [{ "type": "password", "value": "carol123", "temporary": false }],
+      "realmRoles": ["mcp-viewer"]
+    },
+    {
+      "username": "dave",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Dave",
+      "lastName": "Suspended",
+      "email": "dave@example.com",
+      "credentials": [{ "type": "password", "value": "dave123", "temporary": false }],
+      "realmRoles": ["mcp-suspended"]
+    },
+    {
+      "username": "service-account-weather-agent",
+      "enabled": true,
+      "serviceAccountClientId": "weather-agent",
+      "realmRoles": ["mcp-developer"]
+    }
+  ]
+}

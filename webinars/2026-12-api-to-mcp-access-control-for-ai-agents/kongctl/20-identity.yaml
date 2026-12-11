@@ -1,0 +1,137 @@
+# Who can call the MCP servers: AI Consumers + AI Consumer Groups.
+#
+#   api-key consumers  -> used on /weather-key  (one static key each, from .env)
+#   oauth consumers    -> used on /weather-oidc (custom_id = Keycloak preferred_username)
+#
+# Groups drive BOTH tool ACLs (40-/41- files) and per-tier rate limits (30-policies.yaml).
+_defaults:
+  kongctl:
+    namespace: mcp-weather-demo
+
+ai_gateway_consumers:
+  # ---------- API-key consumers (key-auth endpoint) ----------
+  - ref: alice
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: alice
+    display_name: Alice (admin, API key)
+    type: api-key
+    policies: []
+    credentials:
+      - ref: alice-key
+        name: alice-key
+        display_name: Alice demo key
+        type: api-key
+        api_key: !secret {source: !env KEY_ALICE}
+  - ref: bob
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: bob
+    display_name: Bob (developer, API key)
+    type: api-key
+    policies: []
+    credentials:
+      - ref: bob-key
+        name: bob-key
+        display_name: Bob demo key
+        type: api-key
+        api_key: !secret {source: !env KEY_BOB}
+  - ref: carol
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: carol
+    display_name: Carol (viewer, API key)
+    type: api-key
+    policies: []
+    credentials:
+      - ref: carol-key
+        name: carol-key
+        display_name: Carol demo key
+        type: api-key
+        api_key: !secret {source: !env KEY_CAROL}
+  - ref: dave
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: dave
+    display_name: Dave (suspended, API key)
+    type: api-key
+    policies: []
+    credentials:
+      - ref: dave-key
+        name: dave-key
+        display_name: Dave demo key
+        type: api-key
+        api_key: !secret {source: !env KEY_DAVE}
+
+  # ---------- OAuth consumers (Keycloak endpoint) ----------
+  # custom_id must equal the Keycloak `preferred_username` claim.
+  - ref: alice-oidc
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: alice-oidc
+    display_name: Alice (admin, Keycloak)
+    type: oauth
+    custom_id: alice
+    policies: []
+  - ref: bob-oidc
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: bob-oidc
+    display_name: Bob (developer, Keycloak)
+    type: oauth
+    custom_id: bob
+    policies: []
+  - ref: carol-oidc
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: carol-oidc
+    display_name: Carol (viewer, Keycloak)
+    type: oauth
+    custom_id: carol
+    policies: []
+  - ref: dave-oidc
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: dave-oidc
+    display_name: Dave (suspended, Keycloak)
+    type: oauth
+    custom_id: dave
+    policies: []
+  - ref: weather-agent-oidc
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: weather-agent-oidc
+    display_name: Weather agent (client credentials)
+    type: oauth
+    # Keycloak names the service-account user "service-account-<clientId>"
+    custom_id: service-account-weather-agent
+    policies: []
+
+ai_gateway_consumer_groups:
+  - ref: mcp-admin
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: mcp-admin
+    display_name: MCP admins
+    consumers:
+      - !ref alice#name
+      - !ref alice-oidc#name
+    policies:
+      - !ref rl-admin#name
+  - ref: mcp-developer
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: mcp-developer
+    display_name: MCP developers
+    consumers:
+      - !ref bob#name
+      - !ref bob-oidc#name
+      - !ref weather-agent-oidc#name
+    policies:
+      - !ref rl-developer#name
+  - ref: mcp-viewer
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: mcp-viewer
+    display_name: MCP viewers
+    consumers:
+      - !ref carol#name
+      - !ref carol-oidc#name
+    policies:
+      - !ref rl-viewer#name
+  - ref: mcp-suspended
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: mcp-suspended
+    display_name: MCP suspended
+    consumers:
+      - !ref dave#name
+      - !ref dave-oidc#name
+    policies: []

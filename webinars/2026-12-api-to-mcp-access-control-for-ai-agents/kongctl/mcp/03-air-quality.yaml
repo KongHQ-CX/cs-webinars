@@ -1,0 +1,63 @@
+# conversion-only MCP server (a tools source). It accepts NO MCP traffic itself: it defines tools that a
+# listener aggregates (see 10-listener-key.yaml / 11-listener-oidc.yaml).
+# Open-Meteo air-quality host: 1 tool (get-air-quality).
+# Apply on its own:   kc apply -f kongctl/mcp/03-air-quality.yaml     (after: source scripts/env.sh)
+# Same definition as kongctl/40-mcp-sources.yaml (the all-at-once bundle). Use one or the other, not both edited.
+_defaults:
+  kongctl:
+    namespace: mcp-weather-demo
+
+ai_gateway_mcp_servers:
+  - ref: weather-airquality-src
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: weather-airquality-src
+    display_name: Open-Meteo air quality (tools source)
+    type: conversion-only
+    enabled: true
+    policies: []
+    config:
+      url: https://air-quality-api.open-meteo.com
+      route:
+        paths:
+          - /src/air-quality
+      logging:
+        payloads: false
+    tools:
+      - name: get-air-quality
+        description: >-
+          Get current air quality (European and US AQI, PM10, PM2.5, carbon monoxide, nitrogen dioxide, ozone,
+          UV index) for a latitude/longitude.
+        method: GET
+        path: v1/air-quality
+        query:
+          current:
+            - european_aqi,us_aqi,pm10,pm2_5,carbon_monoxide,nitrogen_dioxide,ozone,uv_index
+          timezone:
+            - auto
+        annotations:
+          title: Air quality
+          read_only_hint: true
+          idempotent_hint: true
+          open_world_hint: true
+        parameters:
+          - name: latitude
+            in: query
+            required: true
+            description: Latitude in decimal degrees (-90 to 90).
+            schema:
+              type: number
+              minimum: -90
+              maximum: 90
+          - name: longitude
+            in: query
+            required: true
+            description: Longitude in decimal degrees (-180 to 180).
+            schema:
+              type: number
+              minimum: -180
+              maximum: 180
+        access:
+          acls:
+            allow:
+              - mcp-admin
+              - mcp-developer

@@ -1,0 +1,41 @@
+# OPTIONAL: passthrough-listener to a PUBLIC MCP server (DeepWiki). No tools are defined anywhere in this file:
+# the gateway proxies initialize / tools/list / tools/call to the upstream, so the tools come from DeepWiki.
+#   Endpoint: POST $KONG_PROXY_URL/deepwiki   (X-API-Key, same keys as /weather-key)
+#
+# Upstream: https://mcp.deepwiki.com/mcp  (free, no authentication, Streamable HTTP)
+#   Tools it serves: read_wiki_structure, read_wiki_contents, ask_wiki_question
+#   Docs: https://docs.devin.ai/work-with-devin/deepwiki-mcp
+# The data plane needs outbound internet access to mcp.deepwiki.com.
+#
+# Authentication: the existing weather-key-auth strategy (alice / bob / carol / dave keys), created by
+# ../10-auth-strategies.yaml. The caller authenticates to KONG; DeepWiki itself needs no credential.
+# Not used here: tool ACLs (a passthrough does not own the tool list) and Token Vault (nothing to inject).
+#
+# Apply:   kc apply -f kongctl/extras/62-passthrough-deepwiki.yaml
+# Remove:  kc delete -f kongctl/extras/62-passthrough-deepwiki.yaml   (this file defines only the one MCP server)
+_defaults:
+  kongctl:
+    namespace: mcp-weather-demo-extras
+
+ai_gateway_mcp_servers:
+  - ref: deepwiki
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: deepwiki
+    display_name: DeepWiki MCP (public server, passthrough)
+    type: passthrough-listener
+    enabled: true
+    access:
+      acl_attribute_type: consumer
+      auth_strategies:
+        - weather-key-auth      # created by ../10-auth-strategies.yaml (reference by name)
+    policies:
+      - otel-mcp
+      - correlation-id
+      - cors-mcp
+    config:
+      url: https://mcp.deepwiki.com/mcp
+      route:
+        paths:
+          - /deepwiki
+      logging:
+        payloads: false

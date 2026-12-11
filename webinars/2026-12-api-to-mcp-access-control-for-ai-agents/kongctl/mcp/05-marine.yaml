@@ -1,0 +1,70 @@
+# conversion-only MCP server (a tools source). It accepts NO MCP traffic itself: it defines tools that a
+# listener aggregates (see 10-listener-key.yaml / 11-listener-oidc.yaml).
+# Open-Meteo marine host: 1 tool (get-marine-forecast), admin only.
+# Apply on its own:   kc apply -f kongctl/mcp/05-marine.yaml     (after: source scripts/env.sh)
+# Same definition as kongctl/40-mcp-sources.yaml (the all-at-once bundle). Use one or the other, not both edited.
+_defaults:
+  kongctl:
+    namespace: mcp-weather-demo
+
+ai_gateway_mcp_servers:
+  - ref: weather-marine-src
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: weather-marine-src
+    display_name: Open-Meteo marine forecast (tools source)
+    type: conversion-only
+    enabled: true
+    policies: []
+    config:
+      url: https://marine-api.open-meteo.com
+      route:
+        paths:
+          - /src/marine
+      logging:
+        payloads: false
+    tools:
+      - name: get-marine-forecast
+        description: >-
+          Get a daily marine forecast (max wave height, dominant wave direction, max wave period, max swell
+          height) for a coastal latitude/longitude. Returns no data for inland points.
+        method: GET
+        path: v1/marine
+        query:
+          daily:
+            - wave_height_max,wave_direction_dominant,wave_period_max,swell_wave_height_max
+          timezone:
+            - auto
+        annotations:
+          title: Marine forecast
+          read_only_hint: true
+          idempotent_hint: true
+          open_world_hint: true
+        parameters:
+          - name: latitude
+            in: query
+            required: true
+            description: Latitude in decimal degrees (-90 to 90).
+            schema:
+              type: number
+              minimum: -90
+              maximum: 90
+          - name: longitude
+            in: query
+            required: true
+            description: Longitude in decimal degrees (-180 to 180).
+            schema:
+              type: number
+              minimum: -180
+              maximum: 180
+          - name: forecast_days
+            in: query
+            required: false
+            description: Number of forecast days (1-16). Defaults to 7.
+            schema:
+              type: integer
+              minimum: 1
+              maximum: 16
+        access:
+          acls:
+            allow:
+              - mcp-admin

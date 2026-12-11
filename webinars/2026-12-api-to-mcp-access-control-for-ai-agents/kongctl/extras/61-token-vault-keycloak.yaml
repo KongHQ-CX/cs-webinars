@@ -1,0 +1,67 @@
+# OPTIONAL, UNTESTED: Token Vault with the PUBLIC Keycloak (Cloudflare tunnel or ngrok; see the README) as the trusted IdP, instead of the
+# Kong Identity auth server used by kongctl/60-token-vault.yaml.
+#
+#   POST $KONG_PROXY_URL/vault-keyed-kc   -> keyed-mcp (docker-compose.vault.yml); Token Vault injects the shared API
+#                                            key chosen by the caller's team (finance / engineering / default).
+#
+# Why a separate strategy: the token's `iss` must equal the strategy issuer. Tokens fetched through the tunnel carry
+# https://keycloak.example.com/realms/kong-mcp, while /weather-oidc uses http://keycloak:8080/realms/kong-mcp. The data
+# plane fetches the discovery document from the public URL, so this endpoint needs internet access (Token Vault does too).
+#
+# Needs, in Konnect (see the README section "Token Vault with a public Keycloak"): a Token Vault trusted IdP with issuer
+# https://keycloak.example.com/realms/kong-mcp, and principals whose OIDC identity (issuer + sub) maps to the team metadata.
+# Callers map to the existing AI consumers alice-oidc / bob-oidc through the `preferred_username` claim.
+#
+# Needs the `token-vault-datastore` from kongctl/60-token-vault.yaml (apply it first: scripts/02-apply.sh --vault).
+# Values: TV_KEYED_PROVIDER comes from .env.vault (scripts/06-token-vault-setup.sh).
+# Apply:   kc apply -f kongctl/extras/61-token-vault-keycloak.yaml
+# Remove:  delete the vault-keyed-kc MCP server and vault-keycloak-auth strategy in the Konnect UI
+#          (this file defines an auth strategy as well, so do not use `kc delete -f` to remove only the server).
+_defaults:
+  kongctl:
+    namespace: mcp-weather-demo
+
+ai_gateway_auth_strategies:
+  - ref: vault-keycloak-auth
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: vault-keycloak-auth
+    display_name: Token Vault - public Keycloak OIDC
+    type: openid-connect
+    config:
+      issuer: https://keycloak.example.com/realms/kong-mcp
+      client_id:
+        - kong-mcp-gateway
+      client_secret:
+        - !secret {source: !env KEYCLOAK_GATEWAY_CLIENT_SECRET}
+      auth_methods:
+        - bearer
+      consumer_claims:
+        - - preferred_username
+      cache_tokens_salt: weather-mcp-vault-kc-demo
+
+ai_gateway_mcp_servers:
+  - ref: vault-keyed-kc
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: vault-keyed-kc
+    display_name: Token Vault - shared key per team (public Keycloak)
+    type: passthrough-listener
+    enabled: true
+    access:
+      acl_attribute_type: consumer
+      auth_strategies:
+        - !ref vault-keycloak-auth#name
+    policies:
+      - otel-mcp
+      - correlation-id
+      - cors-mcp
+    config:
+      url: http://keyed-mcp:8080/mcp
+      route:
+        paths:
+          - /vault-keyed-kc
+      logging:
+        payloads: false
+    datastores:
+      - name: token-vault-datastore     # declared in kongctl/60-token-vault.yaml: apply that file first
+    token_vault:
+      provider: !env TV_KEYED_PROVIDER

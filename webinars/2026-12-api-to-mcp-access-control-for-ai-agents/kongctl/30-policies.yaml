@@ -1,0 +1,143 @@
+# AI Policies. All are `global: false`, so they only run where they are referenced:
+#   - otel-mcp, correlation-id, cors, request-size-limit, ip-restriction -> attached to the MCP listeners (41-)
+#   - rl-admin / rl-developer / rl-viewer -> attached to the Consumer Groups (20-)
+#     (a group-scoped policy is more specific than a server-scoped one, so it wins - tiered limits)
+#
+# These use standard Kong policy schemas. If `kongctl plan` rejects one of them on your data plane
+# version, remove that policy name from the `policies:` list in 41-mcp-listeners.yaml and re-apply.
+_defaults:
+  kongctl:
+    namespace: mcp-weather-demo
+
+ai_gateway_policies:
+  # ---------------- Observability ----------------
+  - ref: otel-mcp
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: otel-mcp
+    display_name: OpenTelemetry - MCP traffic
+    type: opentelemetry
+    enabled: true
+    global: false
+    config:
+      # Reached by container name on the shared Docker network (docker-compose.observability.yml).
+      traces_endpoint: http://otel-collector:4318/v1/traces
+      metrics:
+        endpoint: http://otel-collector:4318/v1/metrics
+        enable_ai_metrics: true        # kong.gen_ai.mcp.* incl. ACL allowed/denied counters
+        enable_latency_metrics: true
+        enable_request_metrics: true   # populates error.type
+      resource_attributes:
+        service.name: kong-mcp-weather
+        deployment.environment: demo
+
+  - ref: correlation-id
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: correlation-id
+    display_name: Correlation ID
+    type: correlation-id
+    enabled: true
+    global: false
+    config:
+      header_name: X-Request-ID
+      generator: uuid
+      echo_downstream: true
+
+  # ---------------- Traffic control ----------------
+  - ref: cors
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: cors-mcp
+    display_name: CORS (browser MCP clients)
+    type: cors
+    enabled: true
+    global: false
+    config:
+      origins:
+        - "*"
+      methods:
+        - GET
+        - POST
+        - DELETE
+        - OPTIONS
+      headers:
+        - Accept
+        - Authorization
+        - Content-Type
+        - Mcp-Session-Id
+        - Mcp-Protocol-Version
+        - Last-Event-ID
+        - X-API-Key
+      exposed_headers:
+        - Mcp-Session-Id
+        - X-Request-ID
+      credentials: false
+      max_age: 3600
+
+  - ref: request-size-limit
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: request-size-limit
+    display_name: Request size limit (1 MB)
+    type: request-size-limiting
+    enabled: true
+    global: false
+    config:
+      allowed_payload_size: 1
+      size_unit: megabytes
+      require_content_length: false
+
+  # Tiered rate limits per Consumer Group (requests per minute, per consumer).
+  - ref: rl-admin
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: rl-admin
+    display_name: Rate limit - admin tier (300/min)
+    type: rate-limiting-advanced
+    enabled: true
+    global: false
+    config:
+      limit: [300]
+      window_size: [60]
+      window_type: sliding
+      strategy: local
+      identifier: consumer
+      namespace: mcp-rl-admin
+  - ref: rl-developer
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: rl-developer
+    display_name: Rate limit - developer tier (60/min)
+    type: rate-limiting-advanced
+    enabled: true
+    global: false
+    config:
+      limit: [60]
+      window_size: [60]
+      window_type: sliding
+      strategy: local
+      identifier: consumer
+      namespace: mcp-rl-developer
+  - ref: rl-viewer
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: rl-viewer
+    display_name: Rate limit - viewer tier (30/min)
+    type: rate-limiting-advanced
+    enabled: true
+    global: false
+    config:
+      limit: [30]
+      window_size: [60]
+      window_type: sliding
+      strategy: local
+      identifier: consumer
+      namespace: mcp-rl-viewer
+
+  # ---------------- Extra security ----------------
+  # Demo deny-list (RFC 5737 TEST-NET-3, never routable). To DEMONSTRATE blocking, add the source
+  # IP your gateway sees (docker network gateway, e.g. 172.18.0.1/32) and re-apply.
+  - ref: ip-restriction
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: ip-restriction
+    display_name: IP restriction (deny-list)
+    type: ip-restriction
+    enabled: true
+    global: false
+    config:
+      deny:
+        - 203.0.113.0/24

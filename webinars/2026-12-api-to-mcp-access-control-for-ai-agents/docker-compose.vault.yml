@@ -1,0 +1,25 @@
+# keyed-mcp: tiny upstream MCP server that requires an API key (Token Vault shared-key demo).
+# Joins the same Docker network as your data plane, reachable by Kong at http://keyed-mcp:8080/mcp
+name: kong-mcp-token-vault
+
+services:
+  keyed-mcp:
+    image: python:3.12-slim
+    container_name: keyed-mcp
+    command: ["python", "/app/server.py"]
+    environment:
+      PORT: "8080"
+      TV_KEY_FINANCE: ${TV_KEY_FINANCE:-finance-demo-key-5a1c}
+      TV_KEY_ENGINEERING: ${TV_KEY_ENGINEERING:-engineering-demo-key-8e2d}
+      TV_KEY_DEFAULT: ${TV_KEY_DEFAULT:-default-demo-key-3b7f}
+    volumes:
+      - ./keyed-mcp/server.py:/app/server.py:ro
+    networks:
+      kong:
+        aliases:
+          - keyed-mcp
+
+networks:
+  kong:
+    name: ${KONG_DOCKER_NETWORK:-kong-ai-mcp-demo-net}
+    external: true
