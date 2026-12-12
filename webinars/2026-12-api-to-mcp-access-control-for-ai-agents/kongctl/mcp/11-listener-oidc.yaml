@@ -1,0 +1,42 @@
+# listener: aggregates the five source servers (by name) into ONE MCP endpoint.   POST $KONG_PROXY_URL/weather-oidc  (Keycloak bearer token)
+# Needs: basic setup applied (scripts/02-apply.sh) and the five sources created (01..05).
+# Auth strategy and policies are referenced by name; they already exist from the basic setup.
+# Apply on its own:   kc apply -f kongctl/mcp/11-listener-oidc.yaml
+_defaults:
+  kongctl:
+    namespace: mcp-weather-demo
+
+ai_gateway_mcp_servers:
+  - ref: weather-oidc
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: weather-oidc
+    display_name: Weather MCP - Keycloak OIDC
+    type: listener
+    enabled: true
+    sources:
+      - weather-forecast-src
+      - weather-geocoding-src
+      - weather-airquality-src
+      - weather-archive-src
+      - weather-marine-src
+    access:
+      acl_attribute_type: consumer
+      auth_strategies:
+        - weather-oidc-auth
+      default_tool_acls:
+        deny:
+          - mcp-suspended
+    policies:
+      - otel-mcp
+      - correlation-id
+      - cors-mcp
+      - request-size-limit
+      - ip-restriction
+    config:
+      route:
+        paths:
+          - /weather-oidc
+      logging:
+        payloads: false
+      server:
+        timeout: 60000

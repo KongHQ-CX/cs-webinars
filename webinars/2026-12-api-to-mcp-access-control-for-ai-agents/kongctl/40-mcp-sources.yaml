@@ -1,0 +1,452 @@
+# Open-Meteo REST APIs -> MCP tools (the "MCP server from an existing API" part of the demo).
+#
+# Open-Meteo is spread over several hosts, so there is one `conversion-only` AI MCP Server per host.
+# `conversion-only` servers define tools but accept no MCP traffic themselves; the two `listener`
+# servers in 41-mcp-listeners.yaml aggregate them (by name, via `sources`) into one MCP endpoint each.
+#
+# Notes
+#  * Each tool `path` is RELATIVE (no leading "/", as the AI MCP Server docs require for conversion-only sources).
+#    The listener sends the call through this server's route plus the tool path, and the gateway strips the route
+#    prefix, e.g. route /src/forecast + path v1/forecast -> https://api.open-meteo.com/v1/forecast
+#  * `query:` injects fixed query parameters (the LLM never sees them), which keeps tool inputs small.
+#  * Tool arguments are exposed to MCP clients as {in}_{name}, e.g. query_latitude.
+#  * Per-tool `access.acls` = tool-level access control. A tool ACL REPLACES the listener's default ACL
+#    for that tool (no merge), so every tool lists all groups that may use it.
+#  * Parameter schemas (minimum/maximum/enum) are enforced by the gateway = input validation for free.
+#
+#   Tool                    mcp-admin  mcp-developer  mcp-viewer  mcp-suspended
+#   search-location            yes         yes           yes          no   (listener default ACL)
+#   get-current-weather        yes         yes           yes          no
+#   get-forecast               yes         yes           no           no
+#   get-hourly-forecast        yes         yes           no           no
+#   get-air-quality            yes         yes           no           no
+#   get-historical-weather     yes         no            no           no
+#   get-marine-forecast        yes         no            no           no
+_defaults:
+  kongctl:
+    namespace: mcp-weather-demo
+
+ai_gateway_mcp_servers:
+  # ---------------------------------------------------------------- forecast
+  - ref: weather-forecast-src
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: weather-forecast-src
+    display_name: Open-Meteo forecast (tools source)
+    type: conversion-only
+    enabled: true
+    policies: []
+    config:
+      url: https://api.open-meteo.com
+      route:
+        paths:
+          - /src/forecast
+      logging:
+        payloads: false
+    tools:
+      - name: get-current-weather
+        description: >-
+          Get the current weather conditions (temperature, apparent temperature, humidity, precipitation,
+          cloud cover, wind speed/direction/gusts) for a latitude/longitude. If you only have a place name,
+          call search-location first to get its coordinates.
+        method: GET
+        path: v1/forecast
+        query:
+          current:
+            - temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m,wind_gusts_10m
+          timezone:
+            - auto
+        annotations:
+          title: Current weather
+          read_only_hint: true
+          idempotent_hint: true
+          open_world_hint: true
+        parameters:
+          - name: latitude
+            in: query
+            required: true
+            description: Latitude in decimal degrees (-90 to 90).
+            schema:
+              type: number
+              minimum: -90
+              maximum: 90
+          - name: longitude
+            in: query
+            required: true
+            description: Longitude in decimal degrees (-180 to 180).
+            schema:
+              type: number
+              minimum: -180
+              maximum: 180
+          - name: temperature_unit
+            in: query
+            required: false
+            description: Temperature unit. Defaults to celsius.
+            schema:
+              type: string
+              enum: [celsius, fahrenheit]
+          - name: wind_speed_unit
+            in: query
+            required: false
+            description: Wind speed unit. Defaults to kmh.
+            schema:
+              type: string
+              enum: [kmh, ms, mph, kn]
+        access:
+          acls:
+            allow:
+              - mcp-admin
+              - mcp-developer
+              - mcp-viewer
+
+      - name: get-forecast
+        description: >-
+          Get a daily weather forecast (weather code, min/max temperature, precipitation sum and probability,
+          max wind speed, sunrise and sunset) for a latitude/longitude, for 1 to 16 days.
+        method: GET
+        path: v1/forecast
+        query:
+          daily:
+            - weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,sunrise,sunset
+          timezone:
+            - auto
+        annotations:
+          title: Daily forecast
+          read_only_hint: true
+          idempotent_hint: true
+          open_world_hint: true
+        parameters:
+          - name: latitude
+            in: query
+            required: true
+            description: Latitude in decimal degrees (-90 to 90).
+            schema:
+              type: number
+              minimum: -90
+              maximum: 90
+          - name: longitude
+            in: query
+            required: true
+            description: Longitude in decimal degrees (-180 to 180).
+            schema:
+              type: number
+              minimum: -180
+              maximum: 180
+          - name: forecast_days
+            in: query
+            required: false
+            description: Number of forecast days (1-16). Defaults to 7.
+            schema:
+              type: integer
+              minimum: 1
+              maximum: 16
+          - name: temperature_unit
+            in: query
+            required: false
+            description: Temperature unit. Defaults to celsius.
+            schema:
+              type: string
+              enum: [celsius, fahrenheit]
+        access:
+          acls:
+            allow:
+              - mcp-admin
+              - mcp-developer
+
+      - name: get-hourly-forecast
+        description: >-
+          Get an hourly forecast (temperature, precipitation probability, precipitation, weather code, wind speed)
+          for a latitude/longitude for the next 1 to 48 hours.
+        method: GET
+        path: v1/forecast
+        query:
+          hourly:
+            - temperature_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m
+          timezone:
+            - auto
+        annotations:
+          title: Hourly forecast
+          read_only_hint: true
+          idempotent_hint: true
+          open_world_hint: true
+        parameters:
+          - name: latitude
+            in: query
+            required: true
+            description: Latitude in decimal degrees (-90 to 90).
+            schema:
+              type: number
+              minimum: -90
+              maximum: 90
+          - name: longitude
+            in: query
+            required: true
+            description: Longitude in decimal degrees (-180 to 180).
+            schema:
+              type: number
+              minimum: -180
+              maximum: 180
+          - name: forecast_hours
+            in: query
+            required: false
+            description: Number of hours to return (1-48). Defaults to 24.
+            schema:
+              type: integer
+              minimum: 1
+              maximum: 48
+          - name: temperature_unit
+            in: query
+            required: false
+            description: Temperature unit. Defaults to celsius.
+            schema:
+              type: string
+              enum: [celsius, fahrenheit]
+        access:
+          acls:
+            allow:
+              - mcp-admin
+              - mcp-developer
+
+  # --------------------------------------------------------------- geocoding
+  - ref: weather-geocoding-src
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: weather-geocoding-src
+    display_name: Open-Meteo geocoding (tools source)
+    type: conversion-only
+    enabled: true
+    policies: []
+    config:
+      url: https://geocoding-api.open-meteo.com
+      route:
+        paths:
+          - /src/geocoding
+      logging:
+        payloads: false
+    tools:
+      - name: search-location
+        description: >-
+          Find a place by name or postal code and return its latitude, longitude, timezone, country and
+          population. Use this first to turn a city name into coordinates for the weather tools.
+        method: GET
+        path: v1/search
+        query:
+          format:
+            - json
+        annotations:
+          title: Search location
+          read_only_hint: true
+          idempotent_hint: true
+          open_world_hint: true
+        parameters:
+          - name: name
+            in: query
+            required: true
+            description: Location name or postal code. Append a country after a comma to narrow results, e.g. "Paris, France".
+            schema:
+              type: string
+              minLength: 2
+          - name: count
+            in: query
+            required: false
+            description: Number of results (1-10). Defaults to 5.
+            schema:
+              type: integer
+              minimum: 1
+              maximum: 10
+          - name: language
+            in: query
+            required: false
+            description: Lower-case language code for translated names, e.g. en, de, fr.
+            schema:
+              type: string
+          - name: countryCode
+            in: query
+            required: false
+            description: ISO-3166-1 alpha-2 country code to filter results, e.g. DE.
+            schema:
+              type: string
+        # No tool-level ACL: inherits the listener's default ACL (everyone except mcp-suspended).
+
+  # ------------------------------------------------------------- air quality
+  - ref: weather-airquality-src
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: weather-airquality-src
+    display_name: Open-Meteo air quality (tools source)
+    type: conversion-only
+    enabled: true
+    policies: []
+    config:
+      url: https://air-quality-api.open-meteo.com
+      route:
+        paths:
+          - /src/air-quality
+      logging:
+        payloads: false
+    tools:
+      - name: get-air-quality
+        description: >-
+          Get current air quality (European and US AQI, PM10, PM2.5, carbon monoxide, nitrogen dioxide, ozone,
+          UV index) for a latitude/longitude.
+        method: GET
+        path: v1/air-quality
+        query:
+          current:
+            - european_aqi,us_aqi,pm10,pm2_5,carbon_monoxide,nitrogen_dioxide,ozone,uv_index
+          timezone:
+            - auto
+        annotations:
+          title: Air quality
+          read_only_hint: true
+          idempotent_hint: true
+          open_world_hint: true
+        parameters:
+          - name: latitude
+            in: query
+            required: true
+            description: Latitude in decimal degrees (-90 to 90).
+            schema:
+              type: number
+              minimum: -90
+              maximum: 90
+          - name: longitude
+            in: query
+            required: true
+            description: Longitude in decimal degrees (-180 to 180).
+            schema:
+              type: number
+              minimum: -180
+              maximum: 180
+        access:
+          acls:
+            allow:
+              - mcp-admin
+              - mcp-developer
+
+  # ----------------------------------------------------------------- archive
+  - ref: weather-archive-src
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: weather-archive-src
+    display_name: Open-Meteo historical weather (tools source)
+    type: conversion-only
+    enabled: true
+    policies: []
+    config:
+      url: https://archive-api.open-meteo.com
+      route:
+        paths:
+          - /src/archive
+      logging:
+        payloads: false
+    tools:
+      - name: get-historical-weather
+        description: >-
+          Get daily historical weather (min/max/mean temperature, precipitation sum, max wind speed) for a
+          latitude/longitude between two dates (YYYY-MM-DD). Data is available from 1940 up to a few days ago.
+        method: GET
+        path: v1/archive
+        query:
+          daily:
+            - temperature_2m_max,temperature_2m_min,temperature_2m_mean,precipitation_sum,wind_speed_10m_max
+          timezone:
+            - auto
+        annotations:
+          title: Historical weather
+          read_only_hint: true
+          idempotent_hint: true
+          open_world_hint: true
+        parameters:
+          - name: latitude
+            in: query
+            required: true
+            description: Latitude in decimal degrees (-90 to 90).
+            schema:
+              type: number
+              minimum: -90
+              maximum: 90
+          - name: longitude
+            in: query
+            required: true
+            description: Longitude in decimal degrees (-180 to 180).
+            schema:
+              type: number
+              minimum: -180
+              maximum: 180
+          - name: start_date
+            in: query
+            required: true
+            description: Start date, YYYY-MM-DD.
+            schema:
+              type: string
+              pattern: '^\d{4}-\d{2}-\d{2}$'
+          - name: end_date
+            in: query
+            required: true
+            description: End date, YYYY-MM-DD.
+            schema:
+              type: string
+              pattern: '^\d{4}-\d{2}-\d{2}$'
+        access:
+          acls:
+            allow:
+              - mcp-admin
+
+  # ------------------------------------------------------------------ marine
+  - ref: weather-marine-src
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: weather-marine-src
+    display_name: Open-Meteo marine forecast (tools source)
+    type: conversion-only
+    enabled: true
+    policies: []
+    config:
+      url: https://marine-api.open-meteo.com
+      route:
+        paths:
+          - /src/marine
+      logging:
+        payloads: false
+    tools:
+      - name: get-marine-forecast
+        description: >-
+          Get a daily marine forecast (max wave height, dominant wave direction, max wave period, max swell
+          height) for a coastal latitude/longitude. Returns no data for inland points.
+        method: GET
+        path: v1/marine
+        query:
+          daily:
+            - wave_height_max,wave_direction_dominant,wave_period_max,swell_wave_height_max
+          timezone:
+            - auto
+        annotations:
+          title: Marine forecast
+          read_only_hint: true
+          idempotent_hint: true
+          open_world_hint: true
+        parameters:
+          - name: latitude
+            in: query
+            required: true
+            description: Latitude in decimal degrees (-90 to 90).
+            schema:
+              type: number
+              minimum: -90
+              maximum: 90
+          - name: longitude
+            in: query
+            required: true
+            description: Longitude in decimal degrees (-180 to 180).
+            schema:
+              type: number
+              minimum: -180
+              maximum: 180
+          - name: forecast_days
+            in: query
+            required: false
+            description: Number of forecast days (1-16). Defaults to 7.
+            schema:
+              type: integer
+              minimum: 1
+              maximum: 16
+        access:
+          acls:
+            allow:
+              - mcp-admin

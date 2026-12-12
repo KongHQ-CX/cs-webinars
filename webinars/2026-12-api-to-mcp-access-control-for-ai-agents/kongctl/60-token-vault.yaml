@@ -1,0 +1,99 @@
+# Token Vault scenarios (apply with: scripts/02-apply.sh --vault, AFTER scripts/06-token-vault-setup.sh).
+#
+#   (The GitHub per-user OAuth scenario, /vault-github, is intentionally not declared in this demo.)
+#   POST $KONG_PROXY_URL/vault-keyed   -> keyed-mcp (docker-compose.vault.yml); Token Vault injects a shared
+#                                         API key chosen by the caller's team (finance / engineering / default).
+#
+# This endpoint authenticates callers with a token from the Kong Identity auth server created by the setup
+# script (the same issuer Token Vault trusts). An AI MCP Server accepts exactly one auth strategy, so it is
+# separate from the Keycloak endpoints.
+#
+# Values come from .env.vault (written by the setup script): KI_ISSUER_URL, TV_DIRECTORY_NAME, TV_*_PROVIDER,
+# TV_VAULT_KEY_KID, TV_PRIVATE_KEY_REF, KI_*_AGENT_ID / _SECRET / _SUB.
+#
+# AI Gateway 2.3 model: a `token-vault` datastore (directory + encryption key reference) is declared once, and each
+# passthrough-listener points at it with `datastores:` and names the provider with `token_vault.provider`.
+# The private key is NOT in this file: the data plane reads it from the TOKEN_VAULT_PRIVATE_KEY environment variable
+# through the reference {vault://env/TOKEN_VAULT_PRIVATE_KEY} (TV_PRIVATE_KEY_REF).
+_defaults:
+  kongctl:
+    namespace: mcp-weather-demo
+
+ai_gateway_datastores:
+  # Where Token Vault credentials live: the Kong Identity directory plus the key that unlocks them.
+  # `key` must be a {vault://...} reference, never the key itself. current_version is the `kid` of the vault key
+  # you registered in the directory (scripts/06-token-vault-setup.sh prints it and writes TV_VAULT_KEY_KID).
+  - ref: token-vault-datastore
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: token-vault-datastore
+    display_name: Token Vault data store
+    type: token-vault
+    config:
+      directory: !env TV_DIRECTORY_NAME
+      current_version: !env TV_VAULT_KEY_KID
+      keys:
+        - version: !env TV_VAULT_KEY_KID
+          key: !secret {source: !env TV_PRIVATE_KEY_REF}
+
+ai_gateway_auth_strategies:
+  - ref: vault-oidc-auth
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: vault-oidc-auth
+    display_name: Token Vault - Kong Identity OIDC
+    type: openid-connect
+    config:
+      issuer: !env KI_ISSUER_URL
+      client_id:
+        - !env KI_ALICE_AGENT_ID
+      client_secret:
+        - !secret {source: !env KI_ALICE_AGENT_SECRET}
+      auth_methods:
+        - bearer
+      consumer_claims:
+        - - sub
+      cache_tokens_salt: weather-mcp-vault-demo
+
+ai_gateway_consumers:
+  # custom_id must equal the token's `sub` (the setup script reads it from a real token and stores it).
+  - ref: alice-agent
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: alice-agent
+    display_name: Alice agent (Kong Identity client, team finance)
+    type: oauth
+    custom_id: !env KI_ALICE_AGENT_SUB
+    policies: []
+  - ref: bob-agent
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: bob-agent
+    display_name: Bob agent (Kong Identity client, team engineering)
+    type: oauth
+    custom_id: !env KI_BOB_AGENT_SUB
+    policies: []
+
+ai_gateway_mcp_servers:
+  # ---- Scenario 2: shared API key per team (static_secret + CEL selector) -------------------
+  - ref: vault-keyed
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: vault-keyed
+    display_name: Token Vault - shared key per team (v2)
+    type: passthrough-listener
+    enabled: true
+    access:
+      acl_attribute_type: consumer
+      auth_strategies:
+        - !ref vault-oidc-auth#name
+    policies:
+      - !ref otel-mcp#name
+      - !ref correlation-id#name
+      - !ref cors#name
+    config:
+      url: http://keyed-mcp:8080/mcp
+      route:
+        paths:
+          - /vault-keyed
+      logging:
+        payloads: false
+    datastores:
+      - name: !ref token-vault-datastore#name
+    token_vault:
+      provider: !env TV_KEYED_PROVIDER

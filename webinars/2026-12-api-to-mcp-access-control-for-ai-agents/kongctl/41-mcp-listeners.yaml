@@ -1,0 +1,83 @@
+# The two public MCP endpoints. Both aggregate the SAME five conversion-only sources
+# (40-mcp-sources.yaml), so tools and per-tool ACLs are defined once and served twice:
+#
+#   POST $KONG_PROXY_URL/weather-key   <- API key  (X-API-Key header)
+#   POST $KONG_PROXY_URL/weather-oidc  <- Keycloak (Authorization: Bearer <JWT>)
+#
+# Access control layers on each endpoint (in order):
+#   1. access.auth_strategies   -> who are you?          (401 if not authenticated)
+#   2. access.default_tool_acls -> baseline ACL          (deny mcp-suspended)
+#   3. tools[].access.acls      -> per-tool ACL (in the source servers; REPLACES the baseline for that tool)
+#   4. policies                 -> rate limits, CORS, size limit, IP deny-list, correlation id, OpenTelemetry
+_defaults:
+  kongctl:
+    namespace: mcp-weather-demo
+
+ai_gateway_mcp_servers:
+  - ref: weather-key
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: weather-key
+    display_name: Weather MCP - API key
+    type: listener
+    enabled: true
+    sources:
+      - weather-forecast-src
+      - weather-geocoding-src
+      - weather-airquality-src
+      - weather-archive-src
+      - weather-marine-src
+    access:
+      acl_attribute_type: consumer
+      auth_strategies:
+        - !ref weather-key-auth#name
+      default_tool_acls:
+        deny:
+          - mcp-suspended
+    policies:
+      - !ref otel-mcp#name
+      - !ref correlation-id#name
+      - !ref cors#name
+      - !ref request-size-limit#name
+      - !ref ip-restriction#name
+    config:
+      route:
+        paths:
+          - /weather-key
+      logging:
+        payloads: false
+      server:
+        timeout: 60000
+
+  - ref: weather-oidc
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: weather-oidc
+    display_name: Weather MCP - Keycloak OIDC
+    type: listener
+    enabled: true
+    sources:
+      - weather-forecast-src
+      - weather-geocoding-src
+      - weather-airquality-src
+      - weather-archive-src
+      - weather-marine-src
+    access:
+      acl_attribute_type: consumer
+      auth_strategies:
+        - !ref weather-oidc-auth#name
+      default_tool_acls:
+        deny:
+          - mcp-suspended
+    policies:
+      - !ref otel-mcp#name
+      - !ref correlation-id#name
+      - !ref cors#name
+      - !ref request-size-limit#name
+      - !ref ip-restriction#name
+    config:
+      route:
+        paths:
+          - /weather-oidc
+      logging:
+        payloads: false
+      server:
+        timeout: 60000

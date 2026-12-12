@@ -1,0 +1,207 @@
+# OPTIONAL: ONE file, ONE conversion-listener: converts AND serves the Open-Meteo FORECAST host's 3 tools.
+#   Endpoint: POST $KONG_PROXY_URL/weather-single   (API key)
+#
+# Compare with the two-layer build (kongctl/mcp/01-forecast.yaml + 10-listener-key.yaml): there, a conversion-only
+# source defines the tools and a listener serves them. Here the tools live directly on the listener.
+#
+# Scope: a conversion-listener has a single config.url, so one file covers one Open-Meteo host. That is the
+# forecast host (current, daily, hourly). The other four hosts (geocoding, air quality, archive, marine) need either
+# their own conversion-listener or the source + listener pattern. The docs say a tool entry can override host,
+# path, headers and query "only when the route doesn't match", but they do not name the host field, so I did
+# not use it. Check the schema with:  kongctl explain ai_gateway_mcp_servers.tools
+#
+# Tool paths include the route prefix (/weather-single/...). The gateway strips the prefix and appends the rest
+# to config.url (same as the docs' Petstore example).
+# Per-tool access lists are the same as the forecast source's. default_tool_acls only applies to tools with no list.
+# Apply:   kc apply -f kongctl/extras/51-weather-single.yaml        Remove:  kc delete -f kongctl/extras/51-weather-single.yaml
+_defaults:
+  kongctl:
+    namespace: mcp-weather-demo-extras
+
+ai_gateway_mcp_servers:
+  - ref: weather-single
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: weather-single
+    display_name: Weather MCP (single file) - forecast tools
+    type: conversion-listener
+    enabled: true
+    policies: []
+    access:
+      acl_attribute_type: consumer
+      auth_strategies:
+        - weather-key-auth     # created by ../10-auth-strategies.yaml (reference by name)
+      default_tool_acls:
+        deny:
+          - mcp-suspended
+    config:
+      url: https://api.open-meteo.com
+      route:
+        paths:
+          - /weather-single
+      logging:
+        payloads: false
+      server:
+        timeout: 60000
+    tools:
+      - name: get-current-weather
+        description: >-
+          Get the current weather conditions (temperature, apparent temperature, humidity, precipitation,
+          cloud cover, wind speed/direction/gusts) for a latitude/longitude. If you only have a place name,
+          call search-location first to get its coordinates.
+        method: GET
+        path: /weather-single/v1/forecast
+        query:
+          current:
+            - temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m,wind_gusts_10m
+          timezone:
+            - auto
+        annotations:
+          title: Current weather
+          read_only_hint: true
+          idempotent_hint: true
+          open_world_hint: true
+        parameters:
+          - name: latitude
+            in: query
+            required: true
+            description: Latitude in decimal degrees (-90 to 90).
+            schema:
+              type: number
+              minimum: -90
+              maximum: 90
+          - name: longitude
+            in: query
+            required: true
+            description: Longitude in decimal degrees (-180 to 180).
+            schema:
+              type: number
+              minimum: -180
+              maximum: 180
+          - name: temperature_unit
+            in: query
+            required: false
+            description: Temperature unit. Defaults to celsius.
+            schema:
+              type: string
+              enum: [celsius, fahrenheit]
+          - name: wind_speed_unit
+            in: query
+            required: false
+            description: Wind speed unit. Defaults to kmh.
+            schema:
+              type: string
+              enum: [kmh, ms, mph, kn]
+        access:
+          acls:
+            allow:
+              - mcp-admin
+              - mcp-developer
+              - mcp-viewer
+
+      - name: get-forecast
+        description: >-
+          Get a daily weather forecast (weather code, min/max temperature, precipitation sum and probability,
+          max wind speed, sunrise and sunset) for a latitude/longitude, for 1 to 16 days.
+        method: GET
+        path: /weather-single/v1/forecast
+        query:
+          daily:
+            - weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,sunrise,sunset
+          timezone:
+            - auto
+        annotations:
+          title: Daily forecast
+          read_only_hint: true
+          idempotent_hint: true
+          open_world_hint: true
+        parameters:
+          - name: latitude
+            in: query
+            required: true
+            description: Latitude in decimal degrees (-90 to 90).
+            schema:
+              type: number
+              minimum: -90
+              maximum: 90
+          - name: longitude
+            in: query
+            required: true
+            description: Longitude in decimal degrees (-180 to 180).
+            schema:
+              type: number
+              minimum: -180
+              maximum: 180
+          - name: forecast_days
+            in: query
+            required: false
+            description: Number of forecast days (1-16). Defaults to 7.
+            schema:
+              type: integer
+              minimum: 1
+              maximum: 16
+          - name: temperature_unit
+            in: query
+            required: false
+            description: Temperature unit. Defaults to celsius.
+            schema:
+              type: string
+              enum: [celsius, fahrenheit]
+        access:
+          acls:
+            allow:
+              - mcp-admin
+              - mcp-developer
+
+      - name: get-hourly-forecast
+        description: >-
+          Get an hourly forecast (temperature, precipitation probability, precipitation, weather code, wind speed)
+          for a latitude/longitude for the next 1 to 48 hours.
+        method: GET
+        path: /weather-single/v1/forecast
+        query:
+          hourly:
+            - temperature_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m
+          timezone:
+            - auto
+        annotations:
+          title: Hourly forecast
+          read_only_hint: true
+          idempotent_hint: true
+          open_world_hint: true
+        parameters:
+          - name: latitude
+            in: query
+            required: true
+            description: Latitude in decimal degrees (-90 to 90).
+            schema:
+              type: number
+              minimum: -90
+              maximum: 90
+          - name: longitude
+            in: query
+            required: true
+            description: Longitude in decimal degrees (-180 to 180).
+            schema:
+              type: number
+              minimum: -180
+              maximum: 180
+          - name: forecast_hours
+            in: query
+            required: false
+            description: Number of hours to return (1-48). Defaults to 24.
+            schema:
+              type: integer
+              minimum: 1
+              maximum: 48
+          - name: temperature_unit
+            in: query
+            required: false
+            description: Temperature unit. Defaults to celsius.
+            schema:
+              type: string
+              enum: [celsius, fahrenheit]
+        access:
+          acls:
+            allow:
+              - mcp-admin
+              - mcp-developer

@@ -1,0 +1,73 @@
+# Observability stack for the demo: OpenTelemetry Collector -> Prometheus -> Grafana, plus Jaeger for traces.
+#
+# Everything joins the SAME Docker network as your Kong data plane, so the OpenTelemetry policy
+# (kongctl/30-policies.yaml) can push OTLP to http://otel-collector:4318.
+#
+#   Grafana     http://localhost:3000   (admin / admin, anonymous viewer enabled)
+#   Prometheus  http://localhost:9090
+#   Jaeger      http://localhost:16686
+#
+# Traces additionally need these env vars on the DATA PLANE container (metrics work without them):
+#   KONG_TRACING_INSTRUMENTATIONS=request   KONG_TRACING_SAMPLING_RATE=1
+name: kong-mcp-observability
+
+services:
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.141.0
+    container_name: otel-collector
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./observability/otel-collector-config.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "127.0.0.1:4318:4318"   # OTLP/HTTP (handy for debugging from the host)
+      - "127.0.0.1:8889:8889"   # Prometheus exporter
+    networks:
+      kong:
+        aliases: [otel-collector]
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    container_name: jaeger
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "16686:16686"
+    networks:
+      kong:
+        aliases: [jaeger]
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=2d
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    networks:
+      kong:
+        aliases: [prometheus]
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+    networks:
+      kong:
+        aliases: [grafana]
+
+networks:
+  kong:
+    name: ${KONG_DOCKER_NETWORK:-kong-ai-mcp-demo-net}
+    external: true

@@ -1,0 +1,187 @@
+# conversion-only MCP server (a tools source). It accepts NO MCP traffic itself: it defines tools that a
+# listener aggregates (see 10-listener-key.yaml / 11-listener-oidc.yaml).
+# Open-Meteo forecast host: 3 tools (current, daily, hourly).
+# Apply on its own:   kc apply -f kongctl/mcp/01-forecast.yaml     (after: source scripts/env.sh)
+# Same definition as kongctl/40-mcp-sources.yaml (the all-at-once bundle). Use one or the other, not both edited.
+_defaults:
+  kongctl:
+    namespace: mcp-weather-demo
+
+ai_gateway_mcp_servers:
+  - ref: weather-forecast-src
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: weather-forecast-src
+    display_name: Open-Meteo forecast (tools source)
+    type: conversion-only
+    enabled: true
+    policies: []
+    config:
+      url: https://api.open-meteo.com
+      route:
+        paths:
+          - /src/forecast
+      logging:
+        payloads: false
+    tools:
+      - name: get-current-weather
+        description: >-
+          Get the current weather conditions (temperature, apparent temperature, humidity, precipitation,
+          cloud cover, wind speed/direction/gusts) for a latitude/longitude. If you only have a place name,
+          call search-location first to get its coordinates.
+        method: GET
+        path: v1/forecast
+        query:
+          current:
+            - temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m,wind_gusts_10m
+          timezone:
+            - auto
+        annotations:
+          title: Current weather
+          read_only_hint: true
+          idempotent_hint: true
+          open_world_hint: true
+        parameters:
+          - name: latitude
+            in: query
+            required: true
+            description: Latitude in decimal degrees (-90 to 90).
+            schema:
+              type: number
+              minimum: -90
+              maximum: 90
+          - name: longitude
+            in: query
+            required: true
+            description: Longitude in decimal degrees (-180 to 180).
+            schema:
+              type: number
+              minimum: -180
+              maximum: 180
+          - name: temperature_unit
+            in: query
+            required: false
+            description: Temperature unit. Defaults to celsius.
+            schema:
+              type: string
+              enum: [celsius, fahrenheit]
+          - name: wind_speed_unit
+            in: query
+            required: false
+            description: Wind speed unit. Defaults to kmh.
+            schema:
+              type: string
+              enum: [kmh, ms, mph, kn]
+        access:
+          acls:
+            allow:
+              - mcp-admin
+              - mcp-developer
+              - mcp-viewer
+
+      - name: get-forecast
+        description: >-
+          Get a daily weather forecast (weather code, min/max temperature, precipitation sum and probability,
+          max wind speed, sunrise and sunset) for a latitude/longitude, for 1 to 16 days.
+        method: GET
+        path: v1/forecast
+        query:
+          daily:
+            - weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,sunrise,sunset
+          timezone:
+            - auto
+        annotations:
+          title: Daily forecast
+          read_only_hint: true
+          idempotent_hint: true
+          open_world_hint: true
+        parameters:
+          - name: latitude
+            in: query
+            required: true
+            description: Latitude in decimal degrees (-90 to 90).
+            schema:
+              type: number
+              minimum: -90
+              maximum: 90
+          - name: longitude
+            in: query
+            required: true
+            description: Longitude in decimal degrees (-180 to 180).
+            schema:
+              type: number
+              minimum: -180
+              maximum: 180
+          - name: forecast_days
+            in: query
+            required: false
+            description: Number of forecast days (1-16). Defaults to 7.
+            schema:
+              type: integer
+              minimum: 1
+              maximum: 16
+          - name: temperature_unit
+            in: query
+            required: false
+            description: Temperature unit. Defaults to celsius.
+            schema:
+              type: string
+              enum: [celsius, fahrenheit]
+        access:
+          acls:
+            allow:
+              - mcp-admin
+              - mcp-developer
+
+      - name: get-hourly-forecast
+        description: >-
+          Get an hourly forecast (temperature, precipitation probability, precipitation, weather code, wind speed)
+          for a latitude/longitude for the next 1 to 48 hours.
+        method: GET
+        path: v1/forecast
+        query:
+          hourly:
+            - temperature_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m
+          timezone:
+            - auto
+        annotations:
+          title: Hourly forecast
+          read_only_hint: true
+          idempotent_hint: true
+          open_world_hint: true
+        parameters:
+          - name: latitude
+            in: query
+            required: true
+            description: Latitude in decimal degrees (-90 to 90).
+            schema:
+              type: number
+              minimum: -90
+              maximum: 90
+          - name: longitude
+            in: query
+            required: true
+            description: Longitude in decimal degrees (-180 to 180).
+            schema:
+              type: number
+              minimum: -180
+              maximum: 180
+          - name: forecast_hours
+            in: query
+            required: false
+            description: Number of hours to return (1-48). Defaults to 24.
+            schema:
+              type: integer
+              minimum: 1
+              maximum: 48
+          - name: temperature_unit
+            in: query
+            required: false
+            description: Temperature unit. Defaults to celsius.
+            schema:
+              type: string
+              enum: [celsius, fahrenheit]
+        access:
+          acls:
+            allow:
+              - mcp-admin
+              - mcp-developer

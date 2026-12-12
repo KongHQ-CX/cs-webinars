@@ -1,0 +1,76 @@
+# conversion-only MCP server (a tools source). It accepts NO MCP traffic itself: it defines tools that a
+# listener aggregates (see 10-listener-key.yaml / 11-listener-oidc.yaml).
+# Open-Meteo historical-weather host: 1 tool (get-historical-weather), admin only.
+# Apply on its own:   kc apply -f kongctl/mcp/04-archive.yaml     (after: source scripts/env.sh)
+# Same definition as kongctl/40-mcp-sources.yaml (the all-at-once bundle). Use one or the other, not both edited.
+_defaults:
+  kongctl:
+    namespace: mcp-weather-demo
+
+ai_gateway_mcp_servers:
+  - ref: weather-archive-src
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: weather-archive-src
+    display_name: Open-Meteo historical weather (tools source)
+    type: conversion-only
+    enabled: true
+    policies: []
+    config:
+      url: https://archive-api.open-meteo.com
+      route:
+        paths:
+          - /src/archive
+      logging:
+        payloads: false
+    tools:
+      - name: get-historical-weather
+        description: >-
+          Get daily historical weather (min/max/mean temperature, precipitation sum, max wind speed) for a
+          latitude/longitude between two dates (YYYY-MM-DD). Data is available from 1940 up to a few days ago.
+        method: GET
+        path: v1/archive
+        query:
+          daily:
+            - temperature_2m_max,temperature_2m_min,temperature_2m_mean,precipitation_sum,wind_speed_10m_max
+          timezone:
+            - auto
+        annotations:
+          title: Historical weather
+          read_only_hint: true
+          idempotent_hint: true
+          open_world_hint: true
+        parameters:
+          - name: latitude
+            in: query
+            required: true
+            description: Latitude in decimal degrees (-90 to 90).
+            schema:
+              type: number
+              minimum: -90
+              maximum: 90
+          - name: longitude
+            in: query
+            required: true
+            description: Longitude in decimal degrees (-180 to 180).
+            schema:
+              type: number
+              minimum: -180
+              maximum: 180
+          - name: start_date
+            in: query
+            required: true
+            description: Start date, YYYY-MM-DD.
+            schema:
+              type: string
+              pattern: '^\d{4}-\d{2}-\d{2}$'
+          - name: end_date
+            in: query
+            required: true
+            description: End date, YYYY-MM-DD.
+            schema:
+              type: string
+              pattern: '^\d{4}-\d{2}-\d{2}$'
+        access:
+          acls:
+            allow:
+              - mcp-admin

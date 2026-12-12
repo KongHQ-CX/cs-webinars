@@ -1,0 +1,42 @@
+# Inbound authentication for the MCP endpoints (AI Auth Strategies).
+# An AI MCP Server accepts exactly ONE auth strategy, so each auth method gets its own endpoint:
+#   /weather-key  -> weather-key-auth   (static API keys)
+#   /weather-oidc -> weather-oidc-auth  (Keycloak bearer tokens)
+_defaults:
+  kongctl:
+    namespace: mcp-weather-demo
+
+ai_gateway_auth_strategies:
+  # ---- Simple key auth ---------------------------------------------------------------
+  - ref: weather-key-auth
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: weather-key-auth
+    display_name: Weather - API key
+    type: key-auth
+    config:
+      key_names:
+        - X-API-Key
+      key_in_header: true
+      key_in_query: false
+      hide_credentials: true
+
+  # ---- OIDC with local Keycloak ------------------------------------------------------
+  # Kong validates the JWT signature against Keycloak's JWKS (discovered from the issuer) and maps
+  # the token's `preferred_username` claim to an AI Consumer (custom_id) - see 20-identity.yaml.
+  # The issuer must match the token's `iss` claim exactly: tokens must be fetched via keycloak:8080 (/etc/hosts: 127.0.0.1 keycloak) so iss = http://keycloak:8080/realms/kong-mcp.
+  - ref: weather-oidc-auth
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: weather-oidc-auth
+    display_name: Weather - Keycloak OIDC
+    type: openid-connect
+    config:
+      issuer: http://keycloak:8080/realms/kong-mcp
+      client_id:
+        - kong-mcp-gateway
+      client_secret:
+        - !secret {source: !env KEYCLOAK_GATEWAY_CLIENT_SECRET}
+      auth_methods:
+        - bearer
+      consumer_claims:
+        - - preferred_username
+      cache_tokens_salt: weather-mcp-oidc-demo

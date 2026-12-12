@@ -1,0 +1,68 @@
+# conversion-only MCP server (a tools source). It accepts NO MCP traffic itself: it defines tools that a
+# listener aggregates (see 10-listener-key.yaml / 11-listener-oidc.yaml).
+# Open-Meteo geocoding host: 1 tool (search-location). No tool ACL: inherits the listener default.
+# Apply on its own:   kc apply -f kongctl/mcp/02-geocoding.yaml     (after: source scripts/env.sh)
+# Same definition as kongctl/40-mcp-sources.yaml (the all-at-once bundle). Use one or the other, not both edited.
+_defaults:
+  kongctl:
+    namespace: mcp-weather-demo
+
+ai_gateway_mcp_servers:
+  - ref: weather-geocoding-src
+    ai_gateway: !lookup {id: !env AI_GATEWAY_ID}
+    name: weather-geocoding-src
+    display_name: Open-Meteo geocoding (tools source)
+    type: conversion-only
+    enabled: true
+    policies: []
+    config:
+      url: https://geocoding-api.open-meteo.com
+      route:
+        paths:
+          - /src/geocoding
+      logging:
+        payloads: false
+    tools:
+      - name: search-location
+        description: >-
+          Find a place by name or postal code and return its latitude, longitude, timezone, country and
+          population. Use this first to turn a city name into coordinates for the weather tools.
+        method: GET
+        path: v1/search
+        query:
+          format:
+            - json
+        annotations:
+          title: Search location
+          read_only_hint: true
+          idempotent_hint: true
+          open_world_hint: true
+        parameters:
+          - name: name
+            in: query
+            required: true
+            description: Location name or postal code. Append a country after a comma to narrow results, e.g. "Paris, France".
+            schema:
+              type: string
+              minLength: 2
+          - name: count
+            in: query
+            required: false
+            description: Number of results (1-10). Defaults to 5.
+            schema:
+              type: integer
+              minimum: 1
+              maximum: 10
+          - name: language
+            in: query
+            required: false
+            description: Lower-case language code for translated names, e.g. en, de, fr.
+            schema:
+              type: string
+          - name: countryCode
+            in: query
+            required: false
+            description: ISO-3166-1 alpha-2 country code to filter results, e.g. DE.
+            schema:
+              type: string
+        # No tool-level ACL: inherits the listener's default ACL (everyone except mcp-suspended).
